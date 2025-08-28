@@ -1,0 +1,10 @@
+# anything that cannot be installed by conda
+# need to be installed via pip.
+
+
+# Pleas list packages you need to install via pip
+simpleitk
+nibabel
+nbformat
+scikit-image-0.25.2
+open3d-0.19.0
