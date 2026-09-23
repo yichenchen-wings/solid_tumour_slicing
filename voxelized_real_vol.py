@@ -1,5 +1,6 @@
 import pandas as pd
 import numpy as np
+from scipy.spatial import cKDTree
 import SimpleITK as sitk
 from copy import deepcopy
 
@@ -284,118 +285,218 @@ class VoxelizedRealTumour:
 
         self.df_xyz_tumour_voxl_centre
 
-    def grow_viable_area(self, prop_vol_viable:float, volx_neighbourhood_bound=None, seed=None):
-        rng = np.random.default_rng(seed=seed)
-        assert prop_vol_viable <= 1
-        n_cubes_select = int(self.n_voxl_in_tumour*prop_vol_viable)
-        if volx_neighbourhood_bound is None:
-            single_dim_dist = 1.5
-            neighbourhood_bound = single_dim_dist
-        neighbourhood_bound = neighbourhood_bound # prevent rounding issues
+    def grow_viable_area(
+    self,
+    prop_vol_viable: float,
+    volx_neighbourhood_bound=None,
+    seed=None,
+):
+        rng = np.random.default_rng(seed)
 
-        is_voxl_viable = np.zeros(self.n_voxl_in_tumour).astype(bool)
-        if n_cubes_select == 0:
+        assert 0 <= prop_vol_viable <= 1
+
+        n_voxels = self.n_voxl_in_tumour
+        n_select = int(n_voxels * prop_vol_viable)
+
+        is_voxl_viable = np.zeros(n_voxels, dtype=bool)
+
+        if n_select == 0:
             return is_voxl_viable
 
-        idx_selected = []
-        idx_to_select = None
-        all_nodes = [i for i in range(self.n_voxl_in_tumour)]
-        for i in range(n_cubes_select):
-            if not idx_to_select:
-                idx_avail = np.array(all_nodes)
-                idx_to_select = rng.choice(idx_avail, size=1)[0]
-                coords_selected = self.df_xyz_tumour_voxl_centre.iloc[idx_to_select,:][self.cols_coords]
-                all_nodes.remove(idx_to_select)
+        neighbourhood_bound = (
+            1.5
+            if volx_neighbourhood_bound is None
+            else volx_neighbourhood_bound
+        )
+
+        # Convert coordinates to NumPy once
+        coords = self.df_xyz_tumour_voxl_centre[
+            self.cols_coords
+        ].to_numpy()
+
+        # p=np.inf corresponds to your original:
+        # max(abs(coord difference)) <= neighbourhood_bound
+        tree = cKDTree(coords)
+
+        available = np.ones(n_voxels, dtype=bool)
+        selected = np.empty(n_select, dtype=np.int64)
+
+        current_idx = None
+
+        for i in range(n_select):
+
+            if current_idx is None:
+                candidates = np.flatnonzero(available)
+                new_idx = rng.choice(candidates)
+
             else:
-                idx_avail = np.array(all_nodes)
-                coords_candidate = self.df_xyz_tumour_voxl_centre.iloc[idx_avail,:][self.cols_coords]
-                dist = np.abs(coords_candidate - coords_selected.values).max(axis=1)
-                idx_avail = idx_avail[dist <= neighbourhood_bound]
-                if len(idx_avail):
-                    idx_to_select = rng.choice(idx_avail, size=1)[0]
-                    coords_selected = self.df_xyz_tumour_voxl_centre.iloc[idx_to_select,:][self.cols_coords]
-                    all_nodes.remove(idx_to_select)
-                else: # if grown into a deadend with no further space to grow, start growing a separate volume
-                    idx_avail = np.array(all_nodes)
-                    idx_to_select = rng.choice(idx_avail, size=1)[0]
-                    coords_selected = self.df_xyz_tumour_voxl_centre.iloc[idx_to_select,:][self.cols_coords]
-                    all_nodes.remove(idx_to_select)
-            idx_selected.append(idx_to_select)
-        is_voxl_viable[idx_selected] = True
+                # Find only spatial neighbours of current voxel
+                candidates = np.asarray(
+                    tree.query_ball_point(
+                        coords[current_idx],
+                        r=neighbourhood_bound,
+                        p=np.inf,
+                    ),
+                    dtype=np.int64,
+                )
+
+                # Remove already-selected voxels
+                candidates = candidates[available[candidates]]
+
+                if candidates.size == 0:
+                    # Dead end: start a separate region
+                    candidates = np.flatnonzero(available)
+
+                new_idx = rng.choice(candidates)
+
+            selected[i] = new_idx
+            available[new_idx] = False
+            current_idx = new_idx
+
+        is_voxl_viable[selected] = True
+
         return is_voxl_viable
 
-    def grow_viable_area_focal(self, prop_vol_viable:float, volx_neighbourhood_bound=None, preference_bound=2, seed=None):
-            rng = np.random.default_rng(seed=seed)
-            assert prop_vol_viable <= 1
-            n_cubes_select = int(self.n_voxl_in_tumour*prop_vol_viable)
-            if volx_neighbourhood_bound is None:
-                single_dim_dist = 1.5
-                neighbourhood_bound = single_dim_dist
-    
-            is_voxl_viable = np.zeros(self.n_voxl_in_tumour).astype(bool)
-            if n_cubes_select == 0:
-                return is_voxl_viable
-    
-            idx_selected = []
-            idx_to_select = None
-            all_nodes = [i for i in range(self.n_voxl_in_tumour)]
-            all_nodes_freeze = deepcopy(all_nodes)
-            for i in range(n_cubes_select):
-                if not idx_to_select:
-                    idx_avail = np.array(all_nodes)
-                    idx_to_select = rng.choice(idx_avail, size=1)[0]
-                    coords_selected = self.df_xyz_tumour_voxl_centre.iloc[idx_to_select,:][self.cols_coords]
-                    all_nodes.remove(idx_to_select)
-                else:
-                    idx_avail = np.array(all_nodes)
-                    coords_candidate = self.df_xyz_tumour_voxl_centre.iloc[idx_avail,:][self.cols_coords]
-                    dist = np.abs(coords_candidate - coords_selected.values).max(axis=1)
-                    idx_avail = idx_avail[dist <= neighbourhood_bound]
-                    if len(idx_avail):
-                        idx_select_prob = []
-                        for idx in idx_avail:
-                            coords_idx = coords_candidate.loc[idx,:]
-                            bounds_upper = coords_idx + preference_bound
-                            bounds_lower = coords_idx - preference_bound
-                            idx_in_check_range = self.df_xyz_tumour_voxl_centre.iloc[all_nodes_freeze,:][self.cols_coords]
-                            idx_in_check_range = (
-                                (idx_in_check_range <= bounds_upper.values).all(axis=1) & 
-                                (idx_in_check_range >= bounds_lower.values).all(axis=1)
-                            )
-                            idx_in_check_range = idx_in_check_range.index[idx_in_check_range.values].to_numpy()
-                            prop_select = np.isin(idx_in_check_range, idx_selected).mean()
-                            idx_select_prob.append(prop_select)
-                        try:
-                            idx_select_prob_norm = idx_select_prob/np.sum(idx_select_prob)
-                            idx_to_select_old = deepcopy(idx_to_select)
-                            idx_to_select = rng.choice(idx_avail, size=1, p=idx_select_prob_norm)[0]
-                        except:
-                            # print(self.df_xyz_tumour_voxl_centre.iloc[idx_in_check_range,:][self.cols_coords])
-                            df = self.df_xyz_tumour_voxl_centre.iloc[all_nodes_freeze,:][self.cols_coords]
-                            selector = (
-                                (df <= bounds_upper.values).all(axis=1) & 
-                                (df >= bounds_lower.values).all(axis=1)
-                            )
-                            
-                            print(bounds_upper.values)
-                            print(bounds_lower.values)
-                            print(df.loc[selector, :].min())
-                            
-                            print(df.loc[selector, :].max())
-                            print(self.df_xyz_tumour_voxl_centre.iloc[idx_to_select_old,:][self.cols_coords])
-                            print(self.df_xyz_tumour_voxl_centre.iloc[idx_avail,:][self.cols_coords])
-                            print(coords_idx)
-                            print(idx_select_prob)
-                        coords_selected = self.df_xyz_tumour_voxl_centre.iloc[idx_to_select,:][self.cols_coords]
-                        all_nodes.remove(idx_to_select)
-                    else: # if grown into a deadend with no further space to grow, start growing a separate volume
-                        idx_avail = np.array(all_nodes)
-                        idx_to_select = rng.choice(idx_avail, size=1)[0]
-                        coords_selected = self.df_xyz_tumour_voxl_centre.iloc[idx_to_select,:][self.cols_coords]
-                        all_nodes.remove(idx_to_select)
-                idx_selected.append(idx_to_select)
-            is_voxl_viable[idx_selected] = True
+    def grow_viable_area_focal(
+        self,
+        prop_vol_viable: float,
+        volx_neighbourhood_bound=None,
+        preference_bound=1,
+        seed=None,
+    ):
+        rng = np.random.default_rng(seed)
+
+        assert 0 <= prop_vol_viable <= 1
+
+        n_voxels = self.n_voxl_in_tumour
+        n_select = int(n_voxels * prop_vol_viable)
+
+        is_voxl_viable = np.zeros(n_voxels, dtype=bool)
+
+        if n_select == 0:
             return is_voxl_viable
+
+        # NOTE: your original code only defined neighbourhood_bound
+        # when volx_neighbourhood_bound was None.
+        neighbourhood_bound = (
+            1.5
+            if volx_neighbourhood_bound is None
+            else volx_neighbourhood_bound
+        )
+
+        # ------------------------------------------------------------
+        # 1. Convert dataframe coordinates to NumPy ONCE
+        # ------------------------------------------------------------
+        coords = self.df_xyz_tumour_voxl_centre[
+            self.cols_coords
+        ].to_numpy()
+
+        # Chebyshev-distance neighbourhoods:
+        # max(abs(x_i - x_j)) <= bound
+        tree = cKDTree(coords)
+
+        # ------------------------------------------------------------
+        # 2. Number of voxels in each candidate's preference region.
+        #
+        # This is the denominator of your original:
+        #
+        #   prop_select =
+        #       n_selected_in_region / n_total_in_region
+        #
+        # p=np.inf gives Chebyshev distance, equivalent to your
+        # axis-aligned +/- preference_bound cube.
+        # ------------------------------------------------------------
+        pref_total = tree.query_ball_point(
+            coords,
+            r=preference_bound,
+            p=np.inf,
+            return_length=True,
+        )
+
+        # Number of CURRENTLY selected voxels inside each voxel's
+        # preference region.
+        pref_selected = np.zeros(n_voxels, dtype=np.int32)
+
+        # Faster than repeatedly removing items from a Python list.
+        available = np.ones(n_voxels, dtype=bool)
+
+        selected_indices = np.empty(n_select, dtype=np.int64)
+
+        current_idx = None
+
+        # ------------------------------------------------------------
+        # 3. Grow region
+        # ------------------------------------------------------------
+        for i in range(n_select):
+
+            if current_idx is None:
+                # First voxel / restart after disconnected component.
+                candidates = np.flatnonzero(available)
+                new_idx = rng.choice(candidates)
+
+            else:
+                # Only inspect voxels geometrically close to current voxel.
+                candidates = np.asarray(
+                    tree.query_ball_point(
+                        coords[current_idx],
+                        r=neighbourhood_bound,
+                        p=np.inf,
+                    ),
+                    dtype=np.int64,
+                )
+
+                # Remove already-selected voxels.
+                candidates = candidates[available[candidates]]
+
+                if candidates.size == 0:
+                    # Dead end: start a new focal region.
+                    candidates = np.flatnonzero(available)
+                    new_idx = rng.choice(candidates)
+
+                else:
+                    # Equivalent to your original prop_select.
+                    weights = (
+                        pref_selected[candidates]
+                        / pref_total[candidates]
+                    )
+
+                    weight_sum = weights.sum()
+
+                    if weight_sum > 0:
+                        new_idx = rng.choice(
+                            candidates,
+                            p=weights / weight_sum,
+                        )
+                    else:
+                        # More robust than the original try/except.
+                        new_idx = rng.choice(candidates)
+
+            # --------------------------------------------------------
+            # 4. Mark selected
+            # --------------------------------------------------------
+            selected_indices[i] = new_idx
+            available[new_idx] = False
+
+            # --------------------------------------------------------
+            # 5. Incrementally update preference counts.
+            #
+            # Instead of scanning ALL selected voxels for EVERY
+            # candidate, selecting one voxel only updates voxels whose
+            # preference regions contain that voxel.
+            # --------------------------------------------------------
+            affected = tree.query_ball_point(
+                coords[new_idx],
+                r=preference_bound,
+                p=np.inf,
+            )
+
+            pref_selected[affected] += 1
+
+            current_idx = new_idx
+
+        is_voxl_viable[selected_indices] = True
+
+        return is_voxl_viable
     
     def evenly_slice_tumour(self, n_slices):
         ends = ((self.min_max_longest_dim [1] - self.min_max_longest_dim[0])/n_slices)/2
