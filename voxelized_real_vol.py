@@ -323,6 +323,79 @@ class VoxelizedRealTumour:
             idx_selected.append(idx_to_select)
         is_voxl_viable[idx_selected] = True
         return is_voxl_viable
+
+    def grow_viable_area_focal(self, prop_vol_viable:float, volx_neighbourhood_bound=None, preference_bound=2, seed=None):
+            rng = np.random.default_rng(seed=seed)
+            assert prop_vol_viable <= 1
+            n_cubes_select = int(self.n_voxl_in_tumour*prop_vol_viable)
+            if volx_neighbourhood_bound is None:
+                single_dim_dist = 1.5
+                neighbourhood_bound = single_dim_dist
+    
+            is_voxl_viable = np.zeros(self.n_voxl_in_tumour).astype(bool)
+            if n_cubes_select == 0:
+                return is_voxl_viable
+    
+            idx_selected = []
+            idx_to_select = None
+            all_nodes = [i for i in range(self.n_voxl_in_tumour)]
+            all_nodes_freeze = deepcopy(all_nodes)
+            for i in range(n_cubes_select):
+                if not idx_to_select:
+                    idx_avail = np.array(all_nodes)
+                    idx_to_select = rng.choice(idx_avail, size=1)[0]
+                    coords_selected = self.df_xyz_tumour_voxl_centre.iloc[idx_to_select,:][self.cols_coords]
+                    all_nodes.remove(idx_to_select)
+                else:
+                    idx_avail = np.array(all_nodes)
+                    coords_candidate = self.df_xyz_tumour_voxl_centre.iloc[idx_avail,:][self.cols_coords]
+                    dist = np.abs(coords_candidate - coords_selected.values).max(axis=1)
+                    idx_avail = idx_avail[dist <= neighbourhood_bound]
+                    if len(idx_avail):
+                        idx_select_prob = []
+                        for idx in idx_avail:
+                            coords_idx = coords_candidate.loc[idx,:]
+                            bounds_upper = coords_idx + preference_bound
+                            bounds_lower = coords_idx - preference_bound
+                            idx_in_check_range = self.df_xyz_tumour_voxl_centre.iloc[all_nodes_freeze,:][self.cols_coords]
+                            idx_in_check_range = (
+                                (idx_in_check_range <= bounds_upper.values).all(axis=1) & 
+                                (idx_in_check_range >= bounds_lower.values).all(axis=1)
+                            )
+                            idx_in_check_range = idx_in_check_range.index[idx_in_check_range.values].to_numpy()
+                            prop_select = np.isin(idx_in_check_range, idx_selected).mean()
+                            idx_select_prob.append(prop_select)
+                        try:
+                            idx_select_prob_norm = idx_select_prob/np.sum(idx_select_prob)
+                            idx_to_select_old = deepcopy(idx_to_select)
+                            idx_to_select = rng.choice(idx_avail, size=1, p=idx_select_prob_norm)[0]
+                        except:
+                            # print(self.df_xyz_tumour_voxl_centre.iloc[idx_in_check_range,:][self.cols_coords])
+                            df = self.df_xyz_tumour_voxl_centre.iloc[all_nodes_freeze,:][self.cols_coords]
+                            selector = (
+                                (df <= bounds_upper.values).all(axis=1) & 
+                                (df >= bounds_lower.values).all(axis=1)
+                            )
+                            
+                            print(bounds_upper.values)
+                            print(bounds_lower.values)
+                            print(df.loc[selector, :].min())
+                            
+                            print(df.loc[selector, :].max())
+                            print(self.df_xyz_tumour_voxl_centre.iloc[idx_to_select_old,:][self.cols_coords])
+                            print(self.df_xyz_tumour_voxl_centre.iloc[idx_avail,:][self.cols_coords])
+                            print(coords_idx)
+                            print(idx_select_prob)
+                        coords_selected = self.df_xyz_tumour_voxl_centre.iloc[idx_to_select,:][self.cols_coords]
+                        all_nodes.remove(idx_to_select)
+                    else: # if grown into a deadend with no further space to grow, start growing a separate volume
+                        idx_avail = np.array(all_nodes)
+                        idx_to_select = rng.choice(idx_avail, size=1)[0]
+                        coords_selected = self.df_xyz_tumour_voxl_centre.iloc[idx_to_select,:][self.cols_coords]
+                        all_nodes.remove(idx_to_select)
+                idx_selected.append(idx_to_select)
+            is_voxl_viable[idx_selected] = True
+            return is_voxl_viable
     
     def evenly_slice_tumour(self, n_slices):
         ends = ((self.min_max_longest_dim [1] - self.min_max_longest_dim[0])/n_slices)/2
