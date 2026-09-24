@@ -286,11 +286,11 @@ class VoxelizedRealTumour:
         self.df_xyz_tumour_voxl_centre
 
     def grow_viable_area(
-    self,
-    prop_vol_viable: float,
-    volx_neighbourhood_bound=None,
-    seed=None,
-):
+        self,
+        prop_vol_viable: float,
+        volx_neighbourhood_bound=None,
+        seed=None,
+    ):
         rng = np.random.default_rng(seed)
 
         assert 0 <= prop_vol_viable <= 1
