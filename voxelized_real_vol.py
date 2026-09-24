@@ -304,7 +304,7 @@ class VoxelizedRealTumour:
             return is_voxl_viable
 
         neighbourhood_bound = (
-            1.5
+            1
             if volx_neighbourhood_bound is None
             else volx_neighbourhood_bound
         )
@@ -376,8 +376,6 @@ class VoxelizedRealTumour:
         if n_select == 0:
             return is_voxl_viable
 
-        # NOTE: your original code only defined neighbourhood_bound
-        # when volx_neighbourhood_bound was None.
         neighbourhood_bound = (
             1.5
             if volx_neighbourhood_bound is None
@@ -385,26 +383,16 @@ class VoxelizedRealTumour:
         )
 
         # ------------------------------------------------------------
-        # 1. Convert dataframe coordinates to NumPy ONCE
+        # 1. Coordinates + spatial tree
         # ------------------------------------------------------------
         coords = self.df_xyz_tumour_voxl_centre[
             self.cols_coords
         ].to_numpy()
 
-        # Chebyshev-distance neighbourhoods:
-        # max(abs(x_i - x_j)) <= bound
         tree = cKDTree(coords)
 
         # ------------------------------------------------------------
-        # 2. Number of voxels in each candidate's preference region.
-        #
-        # This is the denominator of your original:
-        #
-        #   prop_select =
-        #       n_selected_in_region / n_total_in_region
-        #
-        # p=np.inf gives Chebyshev distance, equivalent to your
-        # axis-aligned +/- preference_bound cube.
+        # 2. Preference-region information
         # ------------------------------------------------------------
         pref_total = tree.query_ball_point(
             coords,
@@ -413,29 +401,57 @@ class VoxelizedRealTumour:
             return_length=True,
         )
 
-        # Number of CURRENTLY selected voxels inside each voxel's
-        # preference region.
         pref_selected = np.zeros(n_voxels, dtype=np.int32)
 
-        # Faster than repeatedly removing items from a Python list.
+        # ------------------------------------------------------------
+        # 3. Neighbourhood information for hole detection
+        #
+        # query_ball_point includes the voxel itself, so:
+        #
+        #     n_neighbours = neighbourhood_total - 1
+        #
+        # For an UNSELECTED voxel, it is a hole if:
+        #
+        #     neighbourhood_selected == neighbourhood_total - 1
+        #
+        # i.e. every voxel in its neighbourhood except itself has
+        # already been selected.
+        # ------------------------------------------------------------
+        neighbourhood_total = tree.query_ball_point(
+            coords,
+            r=neighbourhood_bound,
+            p=np.inf,
+            return_length=True,
+        )
+
+        neighbourhood_selected = np.zeros(
+            n_voxels,
+            dtype=np.int32,
+        )
+
+        # ------------------------------------------------------------
+        # 4. State
+        # ------------------------------------------------------------
         available = np.ones(n_voxels, dtype=bool)
 
-        selected_indices = np.empty(n_select, dtype=np.int64)
+        selected_indices = np.empty(
+            n_select,
+            dtype=np.int64,
+        )
 
         current_idx = None
 
         # ------------------------------------------------------------
-        # 3. Grow region
+        # 5. Grow region
         # ------------------------------------------------------------
         for i in range(n_select):
 
             if current_idx is None:
-                # First voxel / restart after disconnected component.
                 candidates = np.flatnonzero(available)
                 new_idx = rng.choice(candidates)
 
             else:
-                # Only inspect voxels geometrically close to current voxel.
+                # Local growth candidates around current voxel
                 candidates = np.asarray(
                     tree.query_ball_point(
                         coords[current_idx],
@@ -445,16 +461,33 @@ class VoxelizedRealTumour:
                     dtype=np.int64,
                 )
 
-                # Remove already-selected voxels.
+                # Only currently unselected voxels
                 candidates = candidates[available[candidates]]
 
                 if candidates.size == 0:
-                    # Dead end: start a new focal region.
-                    candidates = np.flatnonzero(available)
-                    new_idx = rng.choice(candidates)
+                    # ------------------------------------------------
+                    # DEAD END:
+                    # First try to fill enclosed holes.
+                    # ------------------------------------------------
+                    holes = np.flatnonzero(
+                        available
+                        & (
+                            (neighbourhood_selected == (neighbourhood_total - 1))
+                        )
+                    )
+
+                    if holes.size > 0:
+                        new_idx = rng.choice(holes)
+
+                    else:
+                        # No holes left: genuinely start another
+                        # disconnected focal region.
+                        candidates = np.flatnonzero(available)
+                        new_idx = rng.choice(candidates)
 
                 else:
-                    # Equivalent to your original prop_select.
+                    # Prefer candidates surrounded by already-selected
+                    # voxels.
                     weights = (
                         pref_selected[candidates]
                         / pref_total[candidates]
@@ -468,29 +501,35 @@ class VoxelizedRealTumour:
                             p=weights / weight_sum,
                         )
                     else:
-                        # More robust than the original try/except.
                         new_idx = rng.choice(candidates)
 
             # --------------------------------------------------------
-            # 4. Mark selected
+            # 6. Mark selected
             # --------------------------------------------------------
             selected_indices[i] = new_idx
             available[new_idx] = False
 
             # --------------------------------------------------------
-            # 5. Incrementally update preference counts.
-            #
-            # Instead of scanning ALL selected voxels for EVERY
-            # candidate, selecting one voxel only updates voxels whose
-            # preference regions contain that voxel.
+            # 7. Update preference counts
             # --------------------------------------------------------
-            affected = tree.query_ball_point(
+            affected_pref = tree.query_ball_point(
                 coords[new_idx],
                 r=preference_bound,
                 p=np.inf,
             )
 
-            pref_selected[affected] += 1
+            pref_selected[affected_pref] += 1
+
+            # --------------------------------------------------------
+            # 8. Update neighbourhood counts used for hole detection
+            # --------------------------------------------------------
+            affected_neighbours = tree.query_ball_point(
+                coords[new_idx],
+                r=neighbourhood_bound,
+                p=np.inf,
+            )
+
+            neighbourhood_selected[affected_neighbours] += 1
 
             current_idx = new_idx
 
