@@ -241,7 +241,11 @@ def grow_cut_tumour_seed_in(x):
     if not FOCAL:
         is_voxl_viable = tumour.grow_viable_area(prop_vol_viable=prop_vol_viable, seed=seed)
     else:
-        is_voxl_viable = tumour.grow_viable_area_focal(prop_vol_viable=prop_vol_viable, seed=seed)
+        is_voxl_viable = tumour.grow_viable_area_focal(
+            prop_vol_viable=prop_vol_viable, 
+            cluster_strength=cluster_strength,
+            seed=seed
+        )
     rows = []
     for n_slices in [1, 3, 5, 10, 20]:
         is_voxl_in_slices = tumour.evenly_slice_tumour(n_slices=n_slices)
