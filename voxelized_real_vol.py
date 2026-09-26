@@ -362,11 +362,13 @@ class VoxelizedRealTumour:
         prop_vol_viable: float,
         volx_neighbourhood_bound=None,
         preference_bound=1,
+        cluster_strength=0,
         seed=None,
     ):
         rng = np.random.default_rng(seed)
 
         assert 0 <= prop_vol_viable <= 1
+        assert 0 <= cluster_strength <= 1
 
         n_voxels = self.n_voxl_in_tumour
         n_select = int(n_voxels * prop_vol_viable)
@@ -401,21 +403,13 @@ class VoxelizedRealTumour:
             return_length=True,
         )
 
-        pref_selected = np.zeros(n_voxels, dtype=np.int32)
+        pref_selected = np.zeros(
+            n_voxels,
+            dtype=np.int32,
+        )
 
         # ------------------------------------------------------------
-        # 3. Neighbourhood information for hole detection
-        #
-        # query_ball_point includes the voxel itself, so:
-        #
-        #     n_neighbours = neighbourhood_total - 1
-        #
-        # For an UNSELECTED voxel, it is a hole if:
-        #
-        #     neighbourhood_selected == neighbourhood_total - 1
-        #
-        # i.e. every voxel in its neighbourhood except itself has
-        # already been selected.
+        # 3. Neighbourhood information
         # ------------------------------------------------------------
         neighbourhood_total = tree.query_ball_point(
             coords,
@@ -432,7 +426,7 @@ class VoxelizedRealTumour:
         # ------------------------------------------------------------
         # 4. State
         # ------------------------------------------------------------
-        available = np.ones(n_voxels, dtype=bool)
+        available = np.ones(n_voxels, dtype=bool,)
 
         selected_indices = np.empty(
             n_select,
@@ -442,16 +436,36 @@ class VoxelizedRealTumour:
         current_idx = None
 
         # ------------------------------------------------------------
+        # Helper: choose candidate according to focal preference
+        # ------------------------------------------------------------
+        def choose_candidate(candidates):
+            power = 3*cluster_strength + 1
+
+            weights = (
+                pref_selected[candidates] / pref_total[candidates]
+            )**power
+            weight_sum = weights.sum()
+
+            if weight_sum > 0:
+                return rng.choice(candidates,p=weights / weight_sum)
+
+            return rng.choice(candidates)
+
+        # ------------------------------------------------------------
         # 5. Grow region
         # ------------------------------------------------------------
         for i in range(n_select):
 
             if current_idx is None:
+
                 candidates = np.flatnonzero(available)
                 new_idx = rng.choice(candidates)
 
             else:
-                # Local growth candidates around current voxel
+
+                # ----------------------------------------------------
+                # Continue current random walk
+                # ----------------------------------------------------
                 candidates = np.asarray(
                     tree.query_ball_point(
                         coords[current_idx],
@@ -461,47 +475,86 @@ class VoxelizedRealTumour:
                     dtype=np.int64,
                 )
 
-                # Only currently unselected voxels
-                candidates = candidates[available[candidates]]
+                candidates = candidates[
+                    available[candidates]
+                ]
 
-                if candidates.size == 0:
+                if candidates.size > 0:
+
+                    new_idx = choose_candidate(candidates)
+
+                else:
+
                     # ------------------------------------------------
-                    # DEAD END:
-                    # First try to fill enclosed holes.
+                    # DEAD END
+                    #
+                    # 1. First try to fill enclosed holes.
                     # ------------------------------------------------
                     holes = np.flatnonzero(
                         available
                         & (
-                            (neighbourhood_selected == (neighbourhood_total - 1))
+                            neighbourhood_selected == (neighbourhood_total - 1)
                         )
                     )
 
                     if holes.size > 0:
+
                         new_idx = rng.choice(holes)
 
                     else:
-                        # No holes left: genuinely start another
-                        # disconnected focal region.
-                        candidates = np.flatnonzero(available)
-                        new_idx = rng.choice(candidates)
 
-                else:
-                    # Prefer candidates surrounded by already-selected
-                    # voxels.
-                    weights = (
-                        pref_selected[candidates]
-                        / pref_total[candidates]
-                    )
+                        # --------------------------------------------
+                        # 2. Decide whether to restart from the
+                        #    existing growth boundary.
+                        #
+                        # Selected boundary voxels satisfy:
+                        #
+                        # neighbourhood_selected < neighbourhood_total
+                        #
+                        # because at least one voxel in their local
+                        # neighbourhood is still unselected.
+                        # --------------------------------------------
+                        selected_mask = ~available
 
-                    weight_sum = weights.sum()
-
-                    if weight_sum > 0:
-                        new_idx = rng.choice(
-                            candidates,
-                            p=weights / weight_sum,
+                        boundary = np.flatnonzero(
+                            selected_mask
+                            & (
+                                neighbourhood_selected< neighbourhood_total
+                            )
                         )
-                    else:
-                        new_idx = rng.choice(candidates)
+
+                        restart_from_boundary = (
+                            (boundary.size > 0) and (rng.random() <= cluster_strength)
+                        )
+
+                        if restart_from_boundary:
+
+                            # Pick an existing boundary point from which
+                            # to initiate the new random walk.
+                            restart_idx = rng.choice(boundary)
+
+                            candidates = np.asarray(
+                                tree.query_ball_point(
+                                    coords[restart_idx],
+                                    r=neighbourhood_bound,
+                                    p=np.inf,
+                                ),
+                                dtype=np.int64,
+                            )
+
+                            candidates = candidates[
+                                available[candidates]
+                            ]
+
+                            new_idx = choose_candidate(candidates)
+
+                        else:
+
+                            # ----------------------------------------
+                            # Start a genuinely disconnected focus.
+                            # ----------------------------------------
+                            candidates = np.flatnonzero(available)
+                            new_idx = rng.choice(candidates)
 
             # --------------------------------------------------------
             # 6. Mark selected
@@ -510,7 +563,7 @@ class VoxelizedRealTumour:
             available[new_idx] = False
 
             # --------------------------------------------------------
-            # 7. Update preference counts
+            # 7. Update focal-preference counts
             # --------------------------------------------------------
             affected_pref = tree.query_ball_point(
                 coords[new_idx],
@@ -521,7 +574,7 @@ class VoxelizedRealTumour:
             pref_selected[affected_pref] += 1
 
             # --------------------------------------------------------
-            # 8. Update neighbourhood counts used for hole detection
+            # 8. Update neighbourhood counts
             # --------------------------------------------------------
             affected_neighbours = tree.query_ball_point(
                 coords[new_idx],
@@ -529,7 +582,9 @@ class VoxelizedRealTumour:
                 p=np.inf,
             )
 
-            neighbourhood_selected[affected_neighbours] += 1
+            neighbourhood_selected[
+                affected_neighbours
+            ] += 1
 
             current_idx = new_idx
 

@@ -44,12 +44,20 @@ parser.add_argument(
     help="Use focal mode. Default: False"
 )
 
+parser.add_argument(
+    "--cluster_strength",
+    type=float,
+    default=0,
+    help="Print every N iterations. Default: 20"
+)
+
 args = parser.parse_args()
 
 max_dim = args.max_dim
 N_growth_per_tumour = args.n_growth_per_tumour
 display_pbar = args.display_pbar
 print_per_n = args.print_per_n
+cluster_strength = args.cluster_strength
 FOCAL = args.focal
 ####
 
@@ -57,6 +65,7 @@ DIR_INPUTS_VOXL_REAL = f'./real_tumour_vol/tumour_voxelized_scaleless_dfs_maxdim
 
 print(f'Experimental settings:', flush=True)
 print(f'FOCAL: {FOCAL}', flush=True)
+print(f'FOCAL__cluster_strength: {cluster_strength}', flush=True)
 print(f'max_dim: {max_dim}', flush=True)
 print(f'N_growth_per_tumour: {N_growth_per_tumour}', flush=True)
 print('voxelized tumour directory:', DIR_INPUTS_VOXL_REAL, flush=True)
@@ -150,7 +159,8 @@ N_iter = n_real_tumours*N_growth_per_tumour
 
 
 if FOCAL:
-    output_file = f'./outputs/df_sim_results_voxel_{N_iter}_samples_{suffix}_real_focal_maxdim{max_dim}.csv'
+    cluster_strength_suffic = str(cluster_strength).replace('.','dot')
+    output_file = f'./outputs/df_sim_results_voxel_{N_iter}_samples_{suffix}_real_focal_maxdim{max_dim}_clst{cluster_strength_suffic}.csv'
 else:
     output_file = f'./outputs/df_sim_results_voxel_{N_iter}_samples_{suffix}_real_maxdim{max_dim}.csv'
 print(f'Output will be saved to {output_file}', flush=True)
