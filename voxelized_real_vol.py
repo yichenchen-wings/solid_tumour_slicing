@@ -283,8 +283,6 @@ class VoxelizedRealTumour:
         )
 
 
-        self.df_xyz_tumour_voxl_centre
-
     def grow_viable_area(
         self,
         prop_vol_viable: float,
