@@ -15,10 +15,10 @@ dependencies:
 # Below are examples of project-specific python and R packages (including versions)
 
 # python packages
-- numpy
-- pandas < 3.0
-- seaborn
-- matplotlib
-- scikit-learn
-- tqdm 
-- plotly
+- numpy=2.2.5
+- pandas=2.3.3
+- seaborn=0.13.2
+- matplotlib=3.10.9
+- scikit-learn=1.7.2
+- tqdm=4.70.0
+- plotly=6.9.0
