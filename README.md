@@ -1,93 +1,170 @@
-# kidney_cancer_slicing
+# Kidney cancer slicing simulation
 
+This repository evaluates how the number of evenly spaced histopathology slices affects estimation of percent residual viable tumour (%RVT) and pathological response category in kidney tumours. Simulations use voxelized reconstructions of 322 real CT-segmented kidney tumours and compare scattered, multi-focal, and compact patterns of residual viable tumour.
 
+The central simulation entry point is [`run_sims_real_tumour.sh`](run_sims_real_tumour.sh). It runs the experiment matrix through [`slice_position_simulation_ppln_real_tumour.py`](slice_position_simulation_ppln_real_tumour.py). The two `simulation_results_processing_ppln_real_uniform_*.ipynb` notebooks listed below are downstream result-summary and presentation notebooks.
 
-## Getting started
+## Method overview
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+For a set of sampled tumour slices, %RVT is estimated as
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-- [ ] [Create](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#create-a-file) or [upload](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#upload-a-file) files
-- [ ] [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
-
-```
-cd existing_repo
-git remote add origin https://gitlab.developers.cam.ac.uk/yc366/kidney_cancer_slicing.git
-git branch -M main
-git push -uf origin main
+```text
+       sum of viable area across all sampled slices
+%RVT = --------------------------------------------- × 100
+        sum of total area across all sampled slices
 ```
 
-## Integrate with your tools
+Because %RVT is relative to tumour size, using a fixed number of evenly spaced slices keeps sampling density approximately comparable across tumours of different sizes. A fixed absolute spacing would instead sample a larger proportion of a large tumour than a small tumour and could give different levels of accuracy and representativeness.
 
-- [ ] [Set up project integrations](https://gitlab.developers.cam.ac.uk/yc366/kidney_cancer_slicing/-/settings/integrations)
+The simulation proceeds as follows:
 
-## Collaborate with your team
+1. Reconstruct irregular 3D tumour volumes from CT segmentation masks for 322 real kidney tumours.
+2. Voxelize each tumour so its longest CT axis contains either 50 voxels (the main analysis) or 100 voxels (the resolution sensitivity analysis).
+3. Draw the true viable fraction uniformly between 0 and 1 and grow viable tissue from a random seed voxel.
+4. Repeat each compactness scenario 20 times per tumour with matched random seeds, giving 6,440 tumour-shape, viable-pattern, and true-%RVT combinations per scenario.
+5. Estimate %RVT from 1, 3, 5, 10, and 20 evenly spaced slices along the longest axis.
+6. Compare estimated and true %RVT values and their derived response categories.
 
-- [ ] [Invite team members and collaborators](https://docs.gitlab.com/ee/user/project/members/)
-- [ ] [Create a new merge request](https://docs.gitlab.com/ee/user/project/merge_requests/creating_merge_requests.html)
-- [ ] [Automatically close issues from merge requests](https://docs.gitlab.com/ee/user/project/issues/managing_issues.html#closing-issues-automatically)
-- [ ] [Enable merge request approvals](https://docs.gitlab.com/ee/user/project/merge_requests/approvals/)
-- [ ] [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+The three viable-tissue patterns are controlled by focal growth and `cluster_strength`:
 
-## Test and Deploy
+| Pattern | Simulation arguments | Interpretation |
+| --- | --- | --- |
+| Scattered | `--no-focal` | Unweighted growth and seeding, representing isolated cells or small loose groups |
+| Multi-focal | `--focal --cluster_strength 0.2` | Moderately clustered viable regions |
+| Compact volume | `--focal --cluster_strength 1` | A single viable mass |
 
-Use the built-in continuous integration in GitLab.
+## Repository workflow
 
-- [ ] [Get started with GitLab CI/CD](https://docs.gitlab.com/ee/ci/quick_start/)
-- [ ] [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/ee/user/application_security/sast/)
-- [ ] [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/ee/topics/autodevops/requirements.html)
-- [ ] [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/ee/user/clusters/agent/)
-- [ ] [Set up protected environments](https://docs.gitlab.com/ee/ci/environments/protected_environments.html)
+```text
+CT-derived voxelized tumour CSVs
+              │
+              ▼
+run_sims_real_tumour.sh
+              │
+              ▼
+slice_position_simulation_ppln_real_tumour.py
+              │
+              ▼
+        outputs/*.csv
+              │
+              ├── simulation_results_processing_ppln_real_uniform_compactness_effect.ipynb
+              └── simulation_results_processing_ppln_real_uniform_recall_precision.ipynb
+                              │
+                              ▼
+                     figures and summary tables
+```
 
-***
+## Requirements and environment setup
 
-# Editing this README
+The supplied environment targets Python 3.10 and includes NumPy, pandas, Matplotlib, seaborn, scikit-learn, Plotly, SimpleITK, nibabel, scikit-image, Open3D, and statsmodels. A conda installation is required.
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+Create the environment from the repository root:
 
-## Suggestions for a good README
+```bash
+cd env_spec
+bash create_env.sh env_kidney_tumour
+cd ..
+```
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+The name `env_kidney_tumour` is used because that is the environment activated by the central run script. Register it as a Jupyter kernel if needed:
 
-## Name
-Choose a self-explaining name for your project.
+```bash
+conda activate env_kidney_tumour
+python -m ipykernel install --user --name env_kidney_tumour
+```
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+## Input data
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+The simulation expects one CSV per voxelized tumour in each directory:
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+```text
+real_tumour_vol/
+├── tumour_voxelized_scaleless_dfs_maxdim50/
+│   ├── <tumour_id>.csv
+│   └── ...
+└── tumour_voxelized_scaleless_dfs_maxdim100/
+    ├── <tumour_id>.csv
+    └── ...
+```
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+These data are not tracked by Git (only `real_tumour_vol/.gitignore` is included), so they must be staged locally. Run commands from the repository root because input and output paths are relative to it.
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+## Run the simulations
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+Ensure the output directory exists (it is represented in Git by `outputs/.gitignore`) and run:
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+```bash
+bash run_sims_real_tumour.sh
+```
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
+The script launches two resolutions in parallel within each compactness condition. In total it runs six experiments:
 
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
+| Longest-axis resolution | Scattered | Multi-focal (`0.2`) | Compact (`1`) |
+| --- | ---: | ---: | ---: |
+| 50 voxels | yes | yes | yes |
+| 100 voxels | yes | yes | yes |
 
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
+Standard output and errors are redirected to `outputs/log_*.log`. Results are written to files such as:
 
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
+```text
+outputs/df_sim_results_voxel_6440_samples_uniform_real_maxdim50.csv
+outputs/df_sim_results_voxel_6440_samples_uniform_real_focal_maxdim50_clst0dot2.csv
+outputs/df_sim_results_voxel_6440_samples_uniform_real_focal_maxdim50_clst1.csv
+```
 
-## License
-For open source projects, say how it is licensed.
+Equivalent files are produced for `maxdim100`. Each result row records the tumour ID, random seed, true viable fraction (`truth`), slice-based estimate (`pred`), and number of sampled slices (`n_slices`). Each simulated viable volume contributes five rows, one for each slice count.
 
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+For a smaller or custom run, invoke the Python program directly. For example:
+
+```bash
+conda activate env_kidney_tumour
+python slice_position_simulation_ppln_real_tumour.py \
+  --max_dim 50 \
+  --n_growth_per_tumour 1 \
+  --no-focal \
+  --display_pbar
+```
+
+Use `--focal --cluster_strength <value>` for focal growth. The central shell workflow uses 20 growth simulations per tumour and a uniform true-%RVT distribution.
+
+## Summarize and present the results
+
+After all expected CSV files have been generated, run these notebooks from the repository root with the `env_kidney_tumour` kernel:
+
+- [`simulation_results_processing_ppln_real_uniform_compactness_effect.ipynb`](simulation_results_processing_ppln_real_uniform_compactness_effect.ipynb) compares estimation error across scattered, multi-focal, and compact viable-tissue patterns and voxel resolutions.
+- [`simulation_results_processing_ppln_real_uniform_recall_precision.ipynb`](simulation_results_processing_ppln_real_uniform_recall_precision.ipynb) summarizes pathological-response category recall and precision for different numbers of slices and population assumptions.
+
+The notebooks read `outputs/df_sim_results_*.csv` files and write presentation figures and summary CSVs under `figures/`.
+
+## Response categories, recall, and precision
+
+The main pathological response categories are:
+
+| Category | True viable fraction |
+| --- | --- |
+| pCR | 0 |
+| near pCR | >0 to 10% |
+| pPR | >10% to 50% |
+| pNR | >50% to 100% |
+
+For true category `k` and predicted category `i`, the simulations estimate `P(predicted category = i | true category = k)`. When `i = k`, this is per-category recall: given a tumour's true category, how often is that category recovered by the sampling approach?
+
+Per-category precision answers the reverse question: given a predicted category, how likely is it to be correct? For category `k` and the complete set of mutually exclusive categories `C`:
+
+```text
+                                  P(pred = k | true = k) P(true = k)
+P(true = k | pred = k) = ------------------------------------------------------
+                            Σ P(pred = k | true = i) P(true = i)
+                           i∈C
+```
+
+Precision therefore depends on the category distribution in the target population. The analysis considers four piecewise-uniform population scenarios:
+
+| Population | pCR | near pCR | pPR | pNR |
+| --- | ---: | ---: | ---: | ---: |
+| Optimistic | 50.0% | 25.0% | 12.5% | 12.5% |
+| Pessimistic | 12.5% | 12.5% | 25.0% | 50.0% |
+| Polarized | 39.7% | 11.1% | 14.3% | 34.9% |
+| Moderate | 11.1% | 39.7% | 34.9% | 14.3% |
+
+Results are summarized for pCR, near pCR, pPR, and pNR, as well as for %RVT grouped into 10-percentage-point categories.
